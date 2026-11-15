@@ -1,0 +1,22 @@
+<main class="page">
+  <section class="card">
+    <h1>Realtime Voice Demo</h1>
+    <p class="subtitle">Single user · English only · fixed voice · audio output only</p>
+
+    <div class="status-row">
+      <span class="label">Status:</span>
+      <span class="status-badge" [class.status-error]="status() === 'error'">
+        {{ status() }}
+      </span>
+    </div>
+
+    @if (errorMessage(); as error) {
+      <p class="error">{{ error }}</p>
+    }
+
+    <div class="actions">
+      <button type="button" [disabled]="!canStart()" (click)="startConversation()">Start</button>
+      <button type="button" [disabled]="!canStop()" (click)="stopConversation()">Stop</button>
+    </div>
+  </section>
+</main>
