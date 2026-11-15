@@ -1,22 +1,69 @@
 <main class="page">
   <section class="card">
-    <h1>Realtime Voice Demo</h1>
-    <p class="subtitle">Single user · English only · fixed voice · audio output only</p>
+    <h1>Two-User Voice Room</h1>
+    <p class="subtitle">Choose language first, then create or join a conversation room.</p>
 
-    <div class="status-row">
-      <span class="label">Status:</span>
-      <span class="status-badge" [class.status-error]="status() === 'error'">
-        {{ status() }}
-      </span>
+    <div class="form-row">
+      <label for="language">Preferred language</label>
+      <select
+        id="language"
+        [value]="setupLanguage()"
+        [disabled]="isInRoom()"
+        (change)="languageChanged($any($event.target).value)"
+      >
+        @for (language of supportedLanguages; track language) {
+          <option [value]="language">{{ language }}</option>
+        }
+      </select>
     </div>
 
-    @if (errorMessage(); as error) {
-      <p class="error">{{ error }}</p>
+    @if (!roomId()) {
+      <button type="button" (click)="createConversation()">Create conversation</button>
+    } @else if (isJoinFlow()) {
+      <div class="room-box">
+        <p class="room-label">Room ID: <strong>{{ roomId() }}</strong></p>
+        <button type="button" (click)="joinConversation()">Join conversation</button>
+      </div>
+    } @else {
+      <div class="room-box">
+        <p class="room-label">Room ID: <strong>{{ roomId() }}</strong></p>
+        <p class="room-label">Participants: {{ connectedCount() }}/{{ roomCapacity() }}</p>
+
+        <ul class="participants">
+          @for (participant of roomParticipants(); track participant.participantId; let i = $index) {
+            <li>{{ getParticipantLabel(participant, i) }}</li>
+          }
+        </ul>
+
+        <button type="button" class="secondary" (click)="refreshRoom()">Refresh participants</button>
+      </div>
+
+      @if (isCreator() && shareUrl(); as link) {
+        <div class="share-box">
+          <p class="share-title">Share this link with User B:</p>
+          <input type="text" [value]="link" readonly />
+        </div>
+      }
+
+      <div class="status-row">
+        <span class="label">Realtime status:</span>
+        <span class="status-badge" [class.status-error]="status() === 'error'">
+          {{ status() }}
+        </span>
+      </div>
+
+      <div class="actions">
+        <button type="button" [disabled]="!canStart()" (click)="startConversation()">Start voice</button>
+        <button type="button" [disabled]="!canStop()" (click)="stopConversation()">Stop voice</button>
+      </div>
     }
 
-    <div class="actions">
-      <button type="button" [disabled]="!canStart()" (click)="startConversation()">Start</button>
-      <button type="button" [disabled]="!canStop()" (click)="stopConversation()">Stop</button>
-    </div>
+    @if (setupError(); as setupErrorMessage) {
+      <p class="error">{{ setupErrorMessage }}</p>
+    }
+
+    @if (realtimeErrorMessage(); as realtimeError) {
+      <p class="error">{{ realtimeError }}</p>
+    }
   </section>
 </main>

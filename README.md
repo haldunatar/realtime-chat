@@ -1,11 +1,11 @@
-# Realtime Chat (Phase 1)
+# Realtime Chat (Phase 2 - Room setup)
 
-Phase 1 implements a **single-user voice loop** using **OpenAI Realtime API over WebRTC**:
+Current implementation provides:
 
-- Start conversation
-- Speak in English
-- Hear English audio response in browser
-- Stop conversation immediately
+- OpenAI Realtime WebRTC voice loop in browser
+- Create/join 2-user conversation room with shareable link
+- Language-first room entry (Dutch or Turkish)
+- Start/stop voice controls per participant
 
 No translation HTTP API is used.
 
@@ -44,7 +44,11 @@ npm run start:dev
 
 Backend endpoint used by UI:
 
-- `POST /realtime/session` — creates an ephemeral OpenAI Realtime session token for WebRTC
+- `POST /rooms` — create a room with preferred language
+- `POST /rooms/:roomId/join` — join room with preferred language
+- `GET /rooms/:roomId` — fetch room participants/capacity
+- `WS /rooms/ws?room=<roomId>` — realtime room presence updates
+- `POST /realtime/session` — creates an ephemeral OpenAI Realtime session token for WebRTC for a language
 
 ## Run frontend
 
@@ -58,14 +62,15 @@ Open the app at `http://localhost:4200`.
 
 Implemented:
 
+- Room creation and join via shareable link
+- Preferred language selection before create/join (Dutch/Turkish)
+- In-memory room management (max 2 participants)
+- WebSocket room presence updates (joiner appears without page refresh)
 - WebRTC connection from browser to OpenAI Realtime
-- Browser microphone input
-- Browser audio playback
+- Browser microphone input and browser audio playback
 - UI Start/Stop controls
-- Fixed assistant voice and English-only instructions
 
 Not yet implemented (next phases):
 
-- Multi-user rooms/sessions
-- Socket signaling/session orchestration between users
-- Per-user language preferences and cross-language real-time relay
+- Peer-to-peer session orchestration between room participants
+- Cross-language A↔B translation relay between two users

@@ -3,6 +3,7 @@ import {
   InternalServerErrorException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { type SupportedLanguage } from '../common/language';
 
 interface OpenAIRealtimeSessionResponse {
   value?: string;
@@ -27,7 +28,7 @@ export class RealtimeService {
   private readonly fallbackModel = 'gpt-realtime-2.1';
   private readonly realtimeVoice = process.env.OPENAI_REALTIME_VOICE ?? 'alloy';
 
-  async createSession(): Promise<RealtimeSessionPayload> {
+  async createSession(language: SupportedLanguage): Promise<RealtimeSessionPayload> {
     const apiKey = process.env.OPENAI_API_KEY;
 
     if (!apiKey) {
@@ -53,7 +54,7 @@ export class RealtimeService {
           session: {
             type: 'realtime',
             model,
-            instructions: 'You are a voice assistant. Always respond in English.',
+            instructions: this.getInstructionsForLanguage(language),
           },
         }),
       });
@@ -88,5 +89,9 @@ export class RealtimeService {
     }
 
     throw new InternalServerErrorException(lastErrorMessage);
+  }
+
+  private getInstructionsForLanguage(language: SupportedLanguage): string {
+    return `You are a voice assistant. Always respond in ${language}.`;
   }
 }
