@@ -34,14 +34,12 @@
             <li>{{ getParticipantLabel(participant, i) }}</li>
           }
         </ul>
-
-        <button type="button" class="secondary" (click)="refreshRoom()">Refresh participants</button>
       </div>
 
       @if (isCreator() && shareUrl(); as link) {
         <div class="share-box">
           <p class="share-title">Share this link with User B:</p>
-          <input type="text" [value]="link" readonly />
+          <input type="text" class="share-link" [value]="link" readonly />
         </div>
       }
 

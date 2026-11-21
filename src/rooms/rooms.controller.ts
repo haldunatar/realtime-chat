@@ -1,6 +1,18 @@
-import { Body, Controller, Get, MessageEvent, Param, Post, Sse } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  MessageEvent,
+  Param,
+  Post,
+  Sse,
+} from '@nestjs/common';
 import { Observable } from 'rxjs';
-import { RoomsService, type RoomJoinResult, type RoomView } from './rooms.service';
+import {
+  RoomsService,
+  type RoomJoinResult,
+  type RoomView,
+} from './rooms.service';
 
 interface RoomLanguageBody {
   language?: string;
@@ -16,7 +28,10 @@ export class RoomsController {
   }
 
   @Post(':roomId/join')
-  joinRoom(@Param('roomId') roomId: string, @Body() body: RoomLanguageBody): RoomJoinResult {
+  joinRoom(
+    @Param('roomId') roomId: string,
+    @Body() body: RoomLanguageBody,
+  ): RoomJoinResult {
     return this.roomsService.joinRoom(roomId, body.language ?? '');
   }
 

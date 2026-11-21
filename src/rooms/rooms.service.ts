@@ -92,13 +92,25 @@ export class RoomsService {
     return this.toRoomView(room);
   }
 
+  isParticipantInRoom(roomId: string, participantId: string): boolean {
+    const room = this.rooms.get(roomId);
+    if (!room) {
+      return false;
+    }
+
+    return room.participants.some(
+      (participant) => participant.participantId === participantId,
+    );
+  }
+
   subscribeRoom(roomId: string, listener: RoomUpdateListener): () => void {
     const room = this.rooms.get(roomId);
     if (!room) {
       throw new NotFoundException('Room not found');
     }
 
-    const roomListeners = this.listeners.get(roomId) ?? new Set<RoomUpdateListener>();
+    const roomListeners =
+      this.listeners.get(roomId) ?? new Set<RoomUpdateListener>();
     roomListeners.add(listener);
     this.listeners.set(roomId, roomListeners);
 

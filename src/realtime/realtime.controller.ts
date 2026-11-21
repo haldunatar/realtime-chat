@@ -14,7 +14,9 @@ export class RealtimeController {
   constructor(private readonly realtimeService: RealtimeService) {}
 
   @Post('session')
-  createSession(@Body() body: CreateSessionBody): Promise<RealtimeSessionPayload> {
+  createSession(
+    @Body() body: CreateSessionBody,
+  ): Promise<RealtimeSessionPayload> {
     const language = body.language?.trim().toLowerCase() ?? '';
     if (!isSupportedLanguage(language)) {
       throw new BadRequestException('Language must be dutch or turkish');

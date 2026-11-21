@@ -28,7 +28,9 @@ export class RealtimeService {
   private readonly fallbackModel = 'gpt-realtime-2.1';
   private readonly realtimeVoice = process.env.OPENAI_REALTIME_VOICE ?? 'alloy';
 
-  async createSession(language: SupportedLanguage): Promise<RealtimeSessionPayload> {
+  async createSession(
+    language: SupportedLanguage,
+  ): Promise<RealtimeSessionPayload> {
     const apiKey = process.env.OPENAI_API_KEY;
 
     if (!apiKey) {
@@ -39,25 +41,31 @@ export class RealtimeService {
       this.configuredModel,
       this.defaultModel,
       this.fallbackModel,
-    ].filter((model, index, array): model is string => Boolean(model) && array.indexOf(model) === index);
+    ].filter(
+      (model, index, array): model is string =>
+        Boolean(model) && array.indexOf(model) === index,
+    );
 
     let lastErrorMessage = 'Unknown OpenAI Realtime session error';
 
     for (const model of candidateModels) {
-      const response = await fetch('https://api.openai.com/v1/realtime/client_secrets', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          session: {
-            type: 'realtime',
-            model,
-            instructions: this.getInstructionsForLanguage(language),
+      const response = await fetch(
+        'https://api.openai.com/v1/realtime/client_secrets',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
           },
-        }),
-      });
+          body: JSON.stringify({
+            session: {
+              type: 'realtime',
+              model,
+              instructions: this.getInstructionsForLanguage(language),
+            },
+          }),
+        },
+      );
 
       if (response.ok) {
         const data = (await response.json()) as OpenAIRealtimeSessionResponse;
@@ -81,7 +89,8 @@ export class RealtimeService {
       lastErrorMessage = `Failed to create OpenAI Realtime session (${response.status}): ${errorBody}`;
       const isModelAccessError =
         response.status === 404 &&
-        (errorBody.includes('model_not_found') || errorBody.includes('does not exist'));
+        (errorBody.includes('model_not_found') ||
+          errorBody.includes('does not exist'));
 
       if (!isModelAccessError) {
         throw new InternalServerErrorException(lastErrorMessage);

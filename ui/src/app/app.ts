@@ -2,13 +2,6 @@ import { Component, OnDestroy, computed, signal } from '@angular/core';
 
 type SupportedLanguage = 'dutch' | 'turkish';
 
-interface RealtimeSessionResponse {
-  clientSecret: string;
-  model: string;
-  voice: string;
-  expiresAt: number | null;
-}
-
 interface RoomParticipant {
   participantId: string;
   language: SupportedLanguage;
@@ -35,6 +28,20 @@ interface RoomUpdatedSocketEvent {
   room: RoomViewResponse;
 }
 
+interface ConversationStateSocketEvent {
+  type: 'conversation.state';
+  fromParticipantId: string;
+  state: 'started' | 'stopped';
+}
+
+interface TranslatedAudioSocketEvent {
+  type: 'translated_audio.chunk';
+  fromParticipantId: string;
+  payload: {
+    audioBase64: string;
+  };
+}
+
 interface ErrorSocketEvent {
   type: 'error';
   message: string;
@@ -54,26 +61,26 @@ export class App implements OnDestroy {
   protected readonly roomParticipants = signal<RoomParticipant[]>([]);
   protected readonly roomCapacity = signal<number>(2);
   protected readonly setupError = signal<string | null>(null);
-
   protected readonly status = signal<'idle' | 'connecting' | 'connected' | 'error'>('idle');
   protected readonly realtimeErrorMessage = signal<string | null>(null);
+
   protected readonly canStart = computed(() => this.isInRoom() && this.status() !== 'connected');
   protected readonly canStop = computed(
     () => this.status() === 'connecting' || this.status() === 'connected',
-  );
-  protected readonly isReadyToCall = computed(
-    () => Boolean(this.roomId() && this.participantId()) && !this.isRoomFullError(),
   );
   protected readonly isJoinFlow = computed(() => Boolean(this.roomId()) && !this.participantId());
   protected readonly isCreator = computed(() => Boolean(this.shareUrl()));
   protected readonly connectedCount = computed(() => this.roomParticipants().length);
 
   private readonly backendBaseUrl = 'http://localhost:3000';
-  private peerConnection: RTCPeerConnection | null = null;
-  private localStream: MediaStream | null = null;
-  private dataChannel: RTCDataChannel | null = null;
-  private remoteAudio: HTMLAudioElement | null = null;
+  private readonly targetSampleRate = 24000;
   private roomSocket: WebSocket | null = null;
+  private audioContext: AudioContext | null = null;
+  private micStream: MediaStream | null = null;
+  private micSourceNode: MediaStreamAudioSourceNode | null = null;
+  private processorNode: ScriptProcessorNode | null = null;
+  private silentGainNode: GainNode | null = null;
+  private playbackCursor = 0;
 
   async createConversation(): Promise<void> {
     this.setupError.set(null);
@@ -93,7 +100,7 @@ export class App implements OnDestroy {
       this.roomParticipants.set(data.participants);
       this.roomCapacity.set(data.capacity);
       this.updateUrlWithRoom(data.roomId);
-      this.connectRoomSocket(data.roomId);
+      this.connectConversationSocket(data.roomId, data.participantId);
     } catch (error) {
       this.setupError.set(error instanceof Error ? error.message : 'Unable to create room');
     }
@@ -121,28 +128,9 @@ export class App implements OnDestroy {
       this.roomParticipants.set(data.participants);
       this.roomCapacity.set(data.capacity);
       this.shareUrl.set(null);
-      this.connectRoomSocket(data.roomId);
+      this.connectConversationSocket(data.roomId, data.participantId);
     } catch (error) {
       this.setupError.set(error instanceof Error ? error.message : 'Unable to join room');
-    }
-  }
-
-  async refreshRoom(): Promise<void> {
-    const roomId = this.roomId();
-    if (!roomId) {
-      return;
-    }
-
-    this.setupError.set(null);
-    try {
-      const response = await fetch(`${this.backendBaseUrl}/rooms/${encodeURIComponent(roomId)}`);
-      const data = await this.parseApiResponse<Omit<RoomJoinResponse, 'participantId' | 'shareUrl'>>(
-        response,
-      );
-      this.roomParticipants.set(data.participants);
-      this.roomCapacity.set(data.capacity);
-    } catch (error) {
-      this.setupError.set(error instanceof Error ? error.message : 'Unable to refresh room');
     }
   }
 
@@ -151,37 +139,29 @@ export class App implements OnDestroy {
       return;
     }
 
+    if (!this.roomSocket || this.roomSocket.readyState !== WebSocket.OPEN) {
+      this.status.set('error');
+      this.realtimeErrorMessage.set('Conversation websocket is not connected');
+      return;
+    }
+
     this.realtimeErrorMessage.set(null);
     this.status.set('connecting');
 
     try {
-      const session = await this.fetchRealtimeSession(this.setupLanguage());
-      await this.connectRealtime(session);
+      await this.startMicrophoneStreaming();
+      this.sendSocketMessage({ type: 'conversation.start' });
       this.status.set('connected');
     } catch (error) {
       this.stopConversation();
       this.status.set('error');
-      this.realtimeErrorMessage.set(
-        error instanceof Error ? error.message : 'Unable to start realtime conversation',
-      );
+      this.realtimeErrorMessage.set(error instanceof Error ? error.message : 'Unable to start conversation');
     }
   }
 
   stopConversation(): void {
-    this.dataChannel?.close();
-    this.dataChannel = null;
-
-    this.peerConnection?.close();
-    this.peerConnection = null;
-
-    this.localStream?.getTracks().forEach((track) => track.stop());
-    this.localStream = null;
-
-    if (this.remoteAudio) {
-      this.remoteAudio.pause();
-      this.remoteAudio.srcObject = null;
-      this.remoteAudio = null;
-    }
+    this.sendSocketMessage({ type: 'conversation.stop' });
+    this.stopMicrophoneStreaming();
 
     if (this.status() !== 'error') {
       this.status.set('idle');
@@ -189,8 +169,9 @@ export class App implements OnDestroy {
   }
 
   ngOnDestroy(): void {
-    this.disconnectRoomSocket();
     this.stopConversation();
+    this.disconnectConversationSocket();
+    this.closeAudioContext();
   }
 
   protected getParticipantLabel(participant: RoomParticipant, index: number): string {
@@ -207,85 +188,170 @@ export class App implements OnDestroy {
     return Boolean(this.roomId() && this.participantId());
   }
 
-  protected isRoomFullError(): boolean {
-    return this.setupError()?.toLowerCase().includes('room is full') ?? false;
+  private connectConversationSocket(roomId: string, participantId: string): void {
+    this.disconnectConversationSocket();
+    this.setupError.set(null);
+
+    const wsUrl = new URL(this.backendBaseUrl);
+    const protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+    const socket = new WebSocket(
+      `${protocol}//${wsUrl.host}/conversation/ws?room=${encodeURIComponent(roomId)}&participant=${encodeURIComponent(participantId)}`,
+    );
+    this.roomSocket = socket;
+
+    socket.onmessage = (event) => {
+      try {
+        const parsed = JSON.parse(event.data as string) as
+          | RoomUpdatedSocketEvent
+          | ConversationStateSocketEvent
+          | TranslatedAudioSocketEvent
+          | ErrorSocketEvent;
+
+        if (parsed.type === 'error') {
+          this.setupError.set(parsed.message);
+          return;
+        }
+
+        if (parsed.type === 'room.updated') {
+          this.roomParticipants.set(parsed.room.participants);
+          this.roomCapacity.set(parsed.room.capacity);
+          return;
+        }
+
+        if (parsed.type === 'translated_audio.chunk') {
+          this.enqueueAudioForPlayback(parsed.payload.audioBase64);
+        }
+      } catch {
+        this.setupError.set('Received invalid conversation event');
+      }
+    };
+
+    socket.onerror = () => {
+      this.setupError.set('Conversation websocket connection failed');
+    };
+
+    socket.onclose = () => {
+      if (this.roomSocket === socket) {
+        this.roomSocket = null;
+      }
+    };
   }
 
-  private async fetchRealtimeSession(language: SupportedLanguage): Promise<RealtimeSessionResponse> {
-    const response = await fetch(`${this.backendBaseUrl}/realtime/session`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        language,
-      }),
-    });
+  private disconnectConversationSocket(): void {
+    if (!this.roomSocket) {
+      return;
+    }
 
-    return this.parseApiResponse<RealtimeSessionResponse>(response);
+    this.roomSocket.close();
+    this.roomSocket = null;
   }
 
-  private async connectRealtime(session: RealtimeSessionResponse): Promise<void> {
-    const localStream = await navigator.mediaDevices.getUserMedia({
+  private async startMicrophoneStreaming(): Promise<void> {
+    if (!this.audioContext) {
+      this.audioContext = new AudioContext();
+    }
+
+    if (this.audioContext.state === 'suspended') {
+      await this.audioContext.resume();
+    }
+
+    this.micStream = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true,
       },
     });
-    this.localStream = localStream;
 
-    const remoteAudio = new Audio();
-    remoteAudio.autoplay = true;
-    remoteAudio.setAttribute('playsinline', 'true');
-    this.remoteAudio = remoteAudio;
+    this.micSourceNode = this.audioContext.createMediaStreamSource(this.micStream);
+    this.processorNode = this.audioContext.createScriptProcessor(4096, 1, 1);
+    this.silentGainNode = this.audioContext.createGain();
+    this.silentGainNode.gain.value = 0;
 
-    const peerConnection = new RTCPeerConnection();
-    this.peerConnection = peerConnection;
+    this.processorNode.onaudioprocess = (event) => {
+      if (!this.roomSocket || this.roomSocket.readyState !== WebSocket.OPEN) {
+        return;
+      }
 
-    peerConnection.ontrack = (event) => {
-      remoteAudio.srcObject = event.streams[0];
-      void remoteAudio.play().catch(() => undefined);
+      if (this.status() !== 'connected') {
+        return;
+      }
+
+      const inputData = event.inputBuffer.getChannelData(0);
+      const downsampled = this.downsampleBuffer(inputData, this.audioContext!.sampleRate, this.targetSampleRate);
+      const int16Data = this.float32ToInt16(downsampled);
+      const audioBase64 = this.int16ToBase64(int16Data);
+
+      this.sendSocketMessage({
+        type: 'audio.chunk',
+        payload: {
+          audioBase64,
+        },
+      });
     };
 
-    localStream.getTracks().forEach((track) => {
-      peerConnection.addTrack(track, localStream);
-    });
+    this.micSourceNode.connect(this.processorNode);
+    this.processorNode.connect(this.silentGainNode);
+    this.silentGainNode.connect(this.audioContext.destination);
+  }
 
-    this.dataChannel = peerConnection.createDataChannel('oai-events');
-    this.dataChannel.onopen = () => {
-      this.dataChannel?.send(
-        JSON.stringify({
-          type: 'session.update',
-          session: {
-            instructions: `You are a voice assistant. Always respond in ${this.setupLanguage()}.`,
-          },
-        }),
-      );
-    };
+  private stopMicrophoneStreaming(): void {
+    this.processorNode?.disconnect();
+    this.processorNode = null;
 
-    const offer = await peerConnection.createOffer();
-    await peerConnection.setLocalDescription(offer);
+    this.micSourceNode?.disconnect();
+    this.micSourceNode = null;
 
-    const sdpResponse = await fetch('https://api.openai.com/v1/realtime/calls', {
-      method: 'POST',
-      body: offer.sdp,
-      headers: {
-        Authorization: `Bearer ${session.clientSecret}`,
-        'Content-Type': 'application/sdp',
-      },
-    });
+    this.silentGainNode?.disconnect();
+    this.silentGainNode = null;
 
-    if (!sdpResponse.ok) {
-      const errorBody = await sdpResponse.text();
-      throw new Error(`OpenAI Realtime SDP exchange failed (${sdpResponse.status}): ${errorBody}`);
+    this.micStream?.getTracks().forEach((track) => track.stop());
+    this.micStream = null;
+  }
+
+  private closeAudioContext(): void {
+    if (!this.audioContext) {
+      return;
     }
 
-    const answerSdp = await sdpResponse.text();
-    await peerConnection.setRemoteDescription({
-      type: 'answer',
-      sdp: answerSdp,
-    });
+    void this.audioContext.close();
+    this.audioContext = null;
+    this.playbackCursor = 0;
+  }
+
+  private enqueueAudioForPlayback(audioBase64: string): void {
+    if (!this.audioContext) {
+      this.audioContext = new AudioContext();
+    }
+
+    const pcm16 = this.base64ToInt16(audioBase64);
+    if (pcm16.length === 0) {
+      return;
+    }
+
+    const floatData = new Float32Array(pcm16.length);
+    for (let i = 0; i < pcm16.length; i += 1) {
+      floatData[i] = pcm16[i] / 32768;
+    }
+
+    const audioBuffer = this.audioContext.createBuffer(1, floatData.length, this.targetSampleRate);
+    audioBuffer.copyToChannel(floatData, 0);
+    const sourceNode = this.audioContext.createBufferSource();
+    sourceNode.buffer = audioBuffer;
+    sourceNode.connect(this.audioContext.destination);
+
+    const now = this.audioContext.currentTime;
+    this.playbackCursor = Math.max(this.playbackCursor, now);
+    sourceNode.start(this.playbackCursor);
+    this.playbackCursor += audioBuffer.duration;
+  }
+
+  private sendSocketMessage(message: ConversationSocketMessage): void {
+    if (!this.roomSocket || this.roomSocket.readyState !== WebSocket.OPEN) {
+      return;
+    }
+
+    this.roomSocket.send(JSON.stringify(message));
   }
 
   private getRoomIdFromUrl(): string | null {
@@ -298,53 +364,6 @@ export class App implements OnDestroy {
     const url = new URL(window.location.href);
     url.searchParams.set('room', roomId);
     window.history.replaceState({}, '', url.toString());
-  }
-
-  private connectRoomSocket(roomId: string): void {
-    this.disconnectRoomSocket();
-
-    const wsUrl = new URL(this.backendBaseUrl);
-    const protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
-    const socket = new WebSocket(`${protocol}//${wsUrl.host}/rooms/ws?room=${encodeURIComponent(roomId)}`);
-    this.roomSocket = socket;
-
-    socket.onmessage = (event) => {
-      try {
-        const parsed = JSON.parse(event.data as string) as RoomUpdatedSocketEvent | ErrorSocketEvent;
-        if (parsed.type === 'error') {
-          this.setupError.set(parsed.message);
-          return;
-        }
-
-        if (parsed.type !== 'room.updated') {
-          return;
-        }
-
-        this.roomParticipants.set(parsed.room.participants);
-        this.roomCapacity.set(parsed.room.capacity);
-      } catch {
-        this.setupError.set('Received invalid room update event');
-      }
-    };
-
-    socket.onerror = () => {
-      this.setupError.set('Room websocket connection failed');
-    };
-
-    socket.onclose = () => {
-      if (this.roomSocket === socket) {
-        this.roomSocket = null;
-      }
-    };
-  }
-
-  private disconnectRoomSocket(): void {
-    if (!this.roomSocket) {
-      return;
-    }
-
-    this.roomSocket.close();
-    this.roomSocket = null;
   }
 
   private async parseApiResponse<T>(response: Response): Promise<T> {
@@ -372,4 +391,72 @@ export class App implements OnDestroy {
       return payload;
     }
   }
+
+  private downsampleBuffer(
+    buffer: Float32Array,
+    inputSampleRate: number,
+    outputSampleRate: number,
+  ): Float32Array {
+    if (outputSampleRate >= inputSampleRate) {
+      return buffer;
+    }
+
+    const sampleRateRatio = inputSampleRate / outputSampleRate;
+    const newLength = Math.round(buffer.length / sampleRateRatio);
+    const result = new Float32Array(newLength);
+    let offsetResult = 0;
+    let offsetBuffer = 0;
+
+    while (offsetResult < result.length) {
+      const nextOffsetBuffer = Math.round((offsetResult + 1) * sampleRateRatio);
+      let accum = 0;
+      let count = 0;
+
+      for (let i = offsetBuffer; i < nextOffsetBuffer && i < buffer.length; i += 1) {
+        accum += buffer[i];
+        count += 1;
+      }
+
+      result[offsetResult] = count > 0 ? accum / count : 0;
+      offsetResult += 1;
+      offsetBuffer = nextOffsetBuffer;
+    }
+
+    return result;
+  }
+
+  private float32ToInt16(buffer: Float32Array): Int16Array {
+    const result = new Int16Array(buffer.length);
+    for (let i = 0; i < buffer.length; i += 1) {
+      const sample = Math.max(-1, Math.min(1, buffer[i]));
+      result[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+    }
+    return result;
+  }
+
+  private int16ToBase64(buffer: Int16Array): string {
+    const bytes = new Uint8Array(buffer.buffer);
+    let binary = '';
+    bytes.forEach((byte) => {
+      binary += String.fromCharCode(byte);
+    });
+    return btoa(binary);
+  }
+
+  private base64ToInt16(base64: string): Int16Array {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+
+    return new Int16Array(bytes.buffer);
+  }
+}
+
+interface ConversationSocketMessage {
+  type: 'conversation.start' | 'conversation.stop' | 'audio.chunk';
+  payload?: {
+    audioBase64: string;
+  };
 }
