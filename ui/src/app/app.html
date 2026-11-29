@@ -44,15 +44,15 @@
       }
 
       <div class="status-row">
-        <span class="label">Realtime status:</span>
+        <span class="label">Voice status:</span>
         <span class="status-badge" [class.status-error]="status() === 'error'">
           {{ status() }}
         </span>
       </div>
 
       <div class="actions">
-        <button type="button" [disabled]="!canStart()" (click)="startConversation()">Start voice</button>
-        <button type="button" [disabled]="!canStop()" (click)="stopConversation()">Stop voice</button>
+        <button type="button" [disabled]="!canStart()" (click)="startSpeaking()">Speak</button>
+        <button type="button" [disabled]="!canStop()" (click)="stopSpeaking()">Stop speaking</button>
       </div>
     }
 

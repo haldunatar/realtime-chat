@@ -11,7 +11,7 @@ import {
   isSupportedLanguage,
 } from '../common/language';
 
-interface RoomParticipant {
+export interface RoomParticipant {
   participantId: string;
   language: SupportedLanguage;
 }

@@ -35,10 +35,12 @@ interface ConversationStateSocketEvent {
 }
 
 interface TranslatedAudioSocketEvent {
-  type: 'translated_audio.chunk';
+  type: 'translated_audio.final';
   fromParticipantId: string;
   payload: {
     audioBase64: string;
+    format: 'wav';
+    transcript: string | null;
   };
 }
 
@@ -185,6 +187,14 @@ export class App implements OnDestroy {
     return `User ${index + 1}: ${participant.language}`;
   }
 
+  protected startSpeaking(): Promise<void> {
+    return this.startConversation();
+  }
+
+  protected stopSpeaking(): void {
+    this.stopConversation();
+  }
+
   protected languageChanged(rawValue: string): void {
     if (rawValue === 'dutch' || rawValue === 'turkish') {
       this.setupLanguage.set(rawValue);
@@ -221,8 +231,8 @@ export class App implements OnDestroy {
           return;
         }
 
-        if (parsed.type === 'translated_audio.chunk') {
-          this.enqueueAudioForPlayback(parsed.payload.audioBase64);
+        if (parsed.type === 'translated_audio.final') {
+          void this.enqueueAudioForPlayback(parsed.payload.audioBase64);
         }
       } catch {
         this.setupError.set('Received invalid conversation event');
@@ -322,23 +332,30 @@ export class App implements OnDestroy {
     this.playbackCursor = 0;
   }
 
-  private enqueueAudioForPlayback(audioBase64: string): void {
+  private async enqueueAudioForPlayback(audioBase64: string): Promise<void> {
     if (!this.audioContext) {
       this.audioContext = new AudioContext();
     }
 
-    const pcm16 = this.base64ToInt16(audioBase64);
-    if (pcm16.length === 0) {
+    if (this.audioContext.state === 'suspended') {
+      await this.audioContext.resume();
+    }
+
+    const audioBytes = this.base64ToUint8Array(audioBase64);
+    if (audioBytes.length === 0) {
+      return;
+    }
+    const audioBufferInput = new ArrayBuffer(audioBytes.byteLength);
+    new Uint8Array(audioBufferInput).set(audioBytes);
+
+    let audioBuffer: AudioBuffer;
+    try {
+      audioBuffer = await this.audioContext.decodeAudioData(audioBufferInput);
+    } catch {
+      this.realtimeErrorMessage.set('Unable to decode translated audio');
       return;
     }
 
-    const floatData = new Float32Array(pcm16.length);
-    for (let i = 0; i < pcm16.length; i += 1) {
-      floatData[i] = pcm16[i] / 32768;
-    }
-
-    const audioBuffer = this.audioContext.createBuffer(1, floatData.length, this.targetSampleRate);
-    audioBuffer.copyToChannel(floatData, 0);
     const sourceNode = this.audioContext.createBufferSource();
     sourceNode.buffer = audioBuffer;
     sourceNode.connect(this.audioContext.destination);
@@ -446,14 +463,13 @@ export class App implements OnDestroy {
     return btoa(binary);
   }
 
-  private base64ToInt16(base64: string): Int16Array {
+  private base64ToUint8Array(base64: string): Uint8Array {
     const binary = atob(base64);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i += 1) {
       bytes[i] = binary.charCodeAt(i);
     }
-
-    return new Int16Array(bytes.buffer);
+    return bytes;
   }
 }
 

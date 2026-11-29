@@ -1,9 +1,14 @@
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { join } from 'node:path';
-import { AppModule } from './app.module';
-import { RoomsService, type RoomView } from './rooms/rooms.service';
 import { WebSocket, WebSocketServer } from 'ws';
+import { AppModule } from './app.module';
+import {
+  RoomsService,
+  type RoomParticipant,
+  type RoomView,
+} from './rooms/rooms.service';
+import { TranslationService } from './translation/translation.service';
 
 interface AudioChunkPayload {
   audioBase64: string;
@@ -14,14 +19,12 @@ interface ConversationSocketMessage {
   payload?: AudioChunkPayload;
 }
 
-interface RealtimePipeline {
-  fromParticipantId: string;
-  toParticipantId: string;
-  targetLanguage: string;
-  socket: WebSocket;
-  isOpen: boolean;
-  pendingAudio: string[];
+interface ParticipantAudioBuffer {
+  chunks: Buffer[];
+  totalBytes: number;
 }
+
+const MAX_BUFFER_BYTES = 3_000_000;
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -36,9 +39,7 @@ async function bootstrap() {
   await app.listen(port);
 
   const roomsService = app.get(RoomsService);
-  const openAiApiKey = process.env.OPENAI_API_KEY;
-  const realtimeModel = process.env.OPENAI_REALTIME_MODEL ?? 'gpt-realtime';
-  const realtimeVoice = process.env.OPENAI_REALTIME_VOICE ?? 'alloy';
+  const translationService = app.get(TranslationService);
 
   const wss = new WebSocketServer({
     server: app.getHttpServer(),
@@ -46,7 +47,10 @@ async function bootstrap() {
   });
 
   const roomSockets = new Map<string, Map<string, WebSocket>>();
-  const roomPipelines = new Map<string, Map<string, RealtimePipeline>>();
+  const roomAudioBuffers = new Map<
+    string,
+    Map<string, ParticipantAudioBuffer>
+  >();
 
   const sendToParticipant = (
     roomId: string,
@@ -62,221 +66,177 @@ async function bootstrap() {
     targetSocket.send(JSON.stringify(payload));
   };
 
-  const closeRoomPipelines = (roomId: string): void => {
-    const pipelines = roomPipelines.get(roomId);
-    if (!pipelines) {
+  const clearParticipantAudioBuffer = (
+    roomId: string,
+    participantId: string,
+  ): void => {
+    const roomBuffers = roomAudioBuffers.get(roomId);
+    if (!roomBuffers) {
       return;
     }
 
-    pipelines.forEach((pipeline) => {
-      if (
-        pipeline.socket.readyState === WebSocket.OPEN ||
-        pipeline.socket.readyState === WebSocket.CONNECTING
-      ) {
-        pipeline.socket.close();
-      }
-    });
-    roomPipelines.delete(roomId);
+    roomBuffers.delete(participantId);
+    if (roomBuffers.size === 0) {
+      roomAudioBuffers.delete(roomId);
+    }
   };
 
-  const buildTranslationInstruction = (targetLanguage: string): string =>
-    `You are a real-time translator. Translate every utterance to ${targetLanguage}. Respond only with spoken ${targetLanguage}. Do not add explanations.`;
-
-  const appendAudioToPipeline = (
+  const appendAudioChunk = (
     roomId: string,
-    fromParticipantId: string,
+    participantId: string,
     audioBase64: string,
   ): void => {
-    const pipeline = roomPipelines.get(roomId)?.get(fromParticipantId);
-    if (!pipeline) {
-      return;
+    let chunkBuffer: Buffer;
+    try {
+      chunkBuffer = Buffer.from(audioBase64, 'base64');
+    } catch {
+      throw new Error('Invalid audio chunk encoding');
     }
 
-    if (pipeline.isOpen && pipeline.socket.readyState === WebSocket.OPEN) {
-      pipeline.socket.send(
-        JSON.stringify({
-          type: 'input_audio_buffer.append',
-          audio: audioBase64,
-        }),
-      );
-      return;
+    if (chunkBuffer.length === 0) {
+      throw new Error('Audio chunk cannot be empty');
     }
 
-    pipeline.pendingAudio.push(audioBase64);
-    if (pipeline.pendingAudio.length > 64) {
-      pipeline.pendingAudio.shift();
-    }
-  };
-
-  const createPipeline = (
-    roomId: string,
-    fromParticipantId: string,
-    toParticipantId: string,
-    targetLanguage: string,
-  ): RealtimePipeline => {
-    const realtimeSocket = new WebSocket(
-      `wss://api.openai.com/v1/realtime?model=${encodeURIComponent(realtimeModel)}`,
-      {
-        headers: {
-          Authorization: `Bearer ${openAiApiKey}`,
-        },
-      },
-    );
-
-    const pipeline: RealtimePipeline = {
-      fromParticipantId,
-      toParticipantId,
-      targetLanguage,
-      socket: realtimeSocket,
-      isOpen: false,
-      pendingAudio: [],
+    const roomBuffers =
+      roomAudioBuffers.get(roomId) ??
+      new Map<string, ParticipantAudioBuffer>();
+    const participantBuffer = roomBuffers.get(participantId) ?? {
+      chunks: [],
+      totalBytes: 0,
     };
 
-    realtimeSocket.on('open', () => {
-      pipeline.isOpen = true;
-      realtimeSocket.send(
-        JSON.stringify({
-          type: 'session.update',
-          session: {
-            type: 'realtime',
-            instructions: buildTranslationInstruction(targetLanguage),
-            audio: {
-              input: {
-                format: {
-                  type: 'audio/pcm',
-                  rate: 24000,
-                },
-                turn_detection: {
-                  type: 'server_vad',
-                  create_response: true,
-                },
-              },
-              output: {
-                format: {
-                  type: 'audio/pcm',
-                  rate: 24000,
-                },
-              },
-            },
-            output_modalities: ['audio'],
-          },
-        }),
-      );
+    participantBuffer.chunks.push(chunkBuffer);
+    participantBuffer.totalBytes += chunkBuffer.length;
 
-      pipeline.pendingAudio.forEach((audioChunk) => {
-        realtimeSocket.send(
-          JSON.stringify({
-            type: 'input_audio_buffer.append',
-            audio: audioChunk,
-          }),
-        );
-      });
-      pipeline.pendingAudio = [];
-    });
-
-    realtimeSocket.on('message', (rawMessage) => {
-      let event: Record<string, unknown>;
-      try {
-        event = JSON.parse(rawMessage.toString()) as Record<string, unknown>;
-      } catch {
-        sendToParticipant(roomId, fromParticipantId, {
-          type: 'error',
-          message: 'Invalid OpenAI realtime event payload',
-        });
-        return;
+    while (participantBuffer.totalBytes > MAX_BUFFER_BYTES) {
+      const droppedChunk = participantBuffer.chunks.shift();
+      if (!droppedChunk) {
+        break;
       }
+      participantBuffer.totalBytes -= droppedChunk.length;
+    }
 
-      if (
-        (event.type === 'response.audio.delta' ||
-          event.type === 'response.output_audio.delta') &&
-        typeof event.delta === 'string'
-      ) {
-        sendToParticipant(roomId, toParticipantId, {
-          type: 'translated_audio.chunk',
-          fromParticipantId,
-          payload: {
-            audioBase64: event.delta,
-          },
-        });
-        return;
-      }
-
-      if (event.type === 'error') {
-        const eventError = event.error as
-          { message?: string; type?: string; code?: string } | undefined;
-        const detailedMessage =
-          eventError?.message ??
-          eventError?.code ??
-          eventError?.type ??
-          'OpenAI realtime pipeline error';
-
-        sendToParticipant(roomId, fromParticipantId, {
-          type: 'error',
-          message: detailedMessage,
-        });
-      }
-    });
-
-    realtimeSocket.on('close', (code, reason) => {
-      pipeline.isOpen = false;
-
-      if (code !== 1000) {
-        const reasonText = reason.toString('utf8');
-        sendToParticipant(roomId, fromParticipantId, {
-          type: 'error',
-          message: `OpenAI realtime connection closed (${code})${reasonText ? `: ${reasonText}` : ''}`,
-        });
-      }
-    });
-
-    realtimeSocket.on('error', () => {
-      sendToParticipant(roomId, fromParticipantId, {
-        type: 'error',
-        message: 'OpenAI realtime websocket connection failed',
-      });
-    });
-
-    return pipeline;
+    roomBuffers.set(participantId, participantBuffer);
+    roomAudioBuffers.set(roomId, roomBuffers);
   };
 
-  const ensureRoomPipelines = (room: RoomView): void => {
-    if (roomPipelines.has(room.roomId) || room.participants.length !== 2) {
+  const getRoomParticipantsBySource = (
+    room: RoomView,
+    sourceParticipantId: string,
+  ): { source: RoomParticipant; target: RoomParticipant } | null => {
+    if (room.participants.length !== 2) {
+      return null;
+    }
+
+    const source = room.participants.find(
+      (participant) => participant.participantId === sourceParticipantId,
+    );
+    if (!source) {
+      return null;
+    }
+
+    const target = room.participants.find(
+      (participant) => participant.participantId !== sourceParticipantId,
+    );
+    if (!target) {
+      return null;
+    }
+
+    return { source, target };
+  };
+
+  const publishConversationState = (
+    roomId: string,
+    participantId: string,
+    state: 'started' | 'stopped',
+  ): void => {
+    const participants = roomSockets.get(roomId);
+    if (!participants) {
       return;
     }
 
-    if (!openAiApiKey) {
-      room.participants.forEach((participant) => {
-        sendToParticipant(room.roomId, participant.participantId, {
-          type: 'error',
-          message: 'OPENAI_API_KEY is not configured on backend',
-        });
+    participants.forEach((peerSocket, peerParticipantId) => {
+      if (
+        peerParticipantId === participantId ||
+        peerSocket.readyState !== WebSocket.OPEN
+      ) {
+        return;
+      }
+
+      peerSocket.send(
+        JSON.stringify({
+          type: 'conversation.state',
+          fromParticipantId: participantId,
+          state,
+        }),
+      );
+    });
+  };
+
+  const translateBufferedAudio = async (
+    roomId: string,
+    participantId: string,
+  ): Promise<void> => {
+    let room: RoomView;
+    try {
+      room = roomsService.getRoom(roomId);
+    } catch {
+      clearParticipantAudioBuffer(roomId, participantId);
+      return;
+    }
+
+    const participants = getRoomParticipantsBySource(room, participantId);
+    if (!participants) {
+      clearParticipantAudioBuffer(roomId, participantId);
+      sendToParticipant(roomId, participantId, {
+        type: 'error',
+        message:
+          'Translation requires both users in the room. Ask the second user to join first.',
       });
       return;
     }
 
-    const [firstParticipant, secondParticipant] = room.participants;
-    const directionalPipelines = new Map<string, RealtimePipeline>();
+    const participantBuffer = roomAudioBuffers
+      .get(roomId)
+      ?.get(participantId);
+    if (!participantBuffer || participantBuffer.totalBytes === 0) {
+      sendToParticipant(roomId, participantId, {
+        type: 'error',
+        message:
+          'No captured speech to translate. Press Speak, talk, then press Stop speaking.',
+      });
+      return;
+    }
 
-    directionalPipelines.set(
-      firstParticipant.participantId,
-      createPipeline(
-        room.roomId,
-        firstParticipant.participantId,
-        secondParticipant.participantId,
-        secondParticipant.language,
-      ),
-    );
-    directionalPipelines.set(
-      secondParticipant.participantId,
-      createPipeline(
-        room.roomId,
-        secondParticipant.participantId,
-        firstParticipant.participantId,
-        firstParticipant.language,
-      ),
-    );
+    const audioToTranslate = Buffer.concat(participantBuffer.chunks);
+    clearParticipantAudioBuffer(roomId, participantId);
 
-    roomPipelines.set(room.roomId, directionalPipelines);
+    try {
+      const translatedResult = await translationService.translateSpeech({
+        sourceLanguage: participants.source.language,
+        targetLanguage: participants.target.language,
+        pcm16AudioBuffer: audioToTranslate,
+      });
+
+      sendToParticipant(roomId, participants.target.participantId, {
+        type: 'translated_audio.final',
+        fromParticipantId: participantId,
+        payload: {
+          audioBase64: translatedResult.audioBase64,
+          format: translatedResult.format,
+          transcript: translatedResult.transcript,
+        },
+      });
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to translate buffered audio';
+      sendToParticipant(roomId, participantId, {
+        type: 'error',
+        message,
+      });
+    }
   };
 
   wss.on('connection', (socket, request) => {
@@ -306,7 +266,6 @@ async function bootstrap() {
     roomSockets.set(roomId, byParticipant);
 
     const unsubscribe = roomsService.subscribeRoom(roomId, (room) => {
-      ensureRoomPipelines(room);
       socket.send(JSON.stringify({ type: 'room.updated', room }));
     });
 
@@ -337,50 +296,38 @@ async function bootstrap() {
           return;
         }
 
-        appendAudioToPipeline(
-          roomId,
-          participantId,
-          message.payload.audioBase64,
-        );
+        try {
+          appendAudioChunk(roomId, participantId, message.payload.audioBase64);
+        } catch (error) {
+          const messageText =
+            error instanceof Error
+              ? error.message
+              : 'Invalid audio chunk payload';
+          socket.send(
+            JSON.stringify({
+              type: 'error',
+              message: messageText,
+            }),
+          );
+        }
         return;
       }
 
-      const participants = roomSockets.get(roomId);
-      if (!participants) {
+      if (message.type === 'conversation.start') {
+        clearParticipantAudioBuffer(roomId, participantId);
+        publishConversationState(roomId, participantId, 'started');
         return;
       }
 
       if (message.type === 'conversation.stop') {
-        const pipeline = roomPipelines.get(roomId)?.get(participantId);
-        if (pipeline && pipeline.socket.readyState === WebSocket.OPEN) {
-          pipeline.socket.send(
-            JSON.stringify({ type: 'input_audio_buffer.clear' }),
-          );
-          pipeline.socket.send(JSON.stringify({ type: 'response.cancel' }));
-        }
+        publishConversationState(roomId, participantId, 'stopped');
+        void translateBufferedAudio(roomId, participantId);
       }
-
-      participants.forEach((peerSocket, peerParticipantId) => {
-        if (
-          peerParticipantId === participantId ||
-          peerSocket.readyState !== WebSocket.OPEN
-        ) {
-          return;
-        }
-
-        peerSocket.send(
-          JSON.stringify({
-            type: 'conversation.state',
-            fromParticipantId: participantId,
-            state:
-              message.type === 'conversation.start' ? 'started' : 'stopped',
-          }),
-        );
-      });
     });
 
     socket.on('close', () => {
       unsubscribe();
+      clearParticipantAudioBuffer(roomId, participantId);
 
       const participants = roomSockets.get(roomId);
       if (!participants) {
@@ -390,7 +337,7 @@ async function bootstrap() {
       participants.delete(participantId);
       if (participants.size === 0) {
         roomSockets.delete(roomId);
-        closeRoomPipelines(roomId);
+        roomAudioBuffers.delete(roomId);
       }
     });
   });
