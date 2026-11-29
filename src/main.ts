@@ -1,4 +1,6 @@
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
+import { join } from 'node:path';
 import { AppModule } from './app.module';
 import { RoomsService, type RoomView } from './rooms/rooms.service';
 import { WebSocket, WebSocketServer } from 'ws';
@@ -22,10 +24,13 @@ interface RealtimePipeline {
 }
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.enableCors({
     origin: process.env.UI_ORIGIN ?? 'http://localhost:4200',
   });
+  if (process.env.SERVE_UI === 'true') {
+    app.useStaticAssets(join(process.cwd(), 'ui', 'dist', 'ui', 'browser'));
+  }
 
   const port = Number(process.env.PORT ?? 3000);
   await app.listen(port);

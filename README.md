@@ -150,6 +150,7 @@ Optional:
 - `OPENAI_REALTIME_MODEL` (default: `gpt-realtime`)
 - `OPENAI_REALTIME_VOICE` (currently retained but not actively used in session.update)
 - `UI_ORIGIN` (default: `http://localhost:4200`)
+- `SERVE_UI` (set to `true` to serve the built Angular UI from the backend)
 - `PORT` (default: `3000`)
 
 ---
@@ -174,6 +175,42 @@ npm --prefix ui start
 
 Open:
 - UI: `http://localhost:4200`
+
+The Angular development server proxies room and conversation websocket requests
+to the backend on port 3000.
+
+### Test with a phone through ngrok
+
+The tunnel must forward to the backend port, for example
+`ngrok http 3000`. The backend serves the UI as well as the API and websocket,
+so both devices can use the same HTTPS origin. Start these commands from the
+repository root in separate terminals:
+
+1. Build the UI and keep it updated while editing:
+   ```bash
+   npm --prefix ui run watch
+   ```
+   Wait for the initial build to finish.
+2. Start the backend with your OpenAI key and the **current** ngrok URL:
+   ```bash
+   OPENAI_API_KEY="your-key" \
+   UI_ORIGIN="https://your-ngrok-host.ngrok-free.dev" \
+   SERVE_UI=true npm run start:dev
+   ```
+3. Open the ngrok HTTPS URL on the laptop, create a room, and send the
+   displayed share link to the phone. Join on the phone and allow microphone
+   access on both devices. Each participant needs to press **Start voice**.
+
+Alternatively, open `http://localhost:4200` on the laptop using the regular
+Angular dev server; with `UI_ORIGIN` set as above, the share link still points
+to ngrok. The phone must use the HTTPS link, not `localhost`, for microphone
+access. If ngrok shows a browser warning, continue through it. If the ngrok
+hostname changes, update `UI_ORIGIN` and restart the backend. The backend
+serves the last UI build; rerun the watch command or `npm --prefix ui run build`
+after UI changes.
+
+The tunnel exposes this unauthenticated prototype publicly while it is running.
+Only share room links with intended participants and stop ngrok when finished.
 
 ---
 

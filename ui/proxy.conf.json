@@ -1,0 +1,12 @@
+{
+  "/rooms": {
+    "target": "http://localhost:3000"
+  },
+  "/rooms/**": {
+    "target": "http://localhost:3000"
+  },
+  "/conversation/ws": {
+    "target": "ws://localhost:3000",
+    "ws": true
+  }
+}

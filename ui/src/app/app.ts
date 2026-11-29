@@ -47,6 +47,14 @@ interface ErrorSocketEvent {
   message: string;
 }
 
+export function conversationSocketUrl(origin: string, roomId: string, participantId: string): string {
+  const url = new URL('/conversation/ws', origin);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.searchParams.set('room', roomId);
+  url.searchParams.set('participant', participantId);
+  return url.toString();
+}
+
 @Component({
   selector: 'app-root',
   templateUrl: './app.html',
@@ -72,7 +80,6 @@ export class App implements OnDestroy {
   protected readonly isCreator = computed(() => Boolean(this.shareUrl()));
   protected readonly connectedCount = computed(() => this.roomParticipants().length);
 
-  private readonly backendBaseUrl = 'http://localhost:3000';
   private readonly targetSampleRate = 24000;
   private roomSocket: WebSocket | null = null;
   private audioContext: AudioContext | null = null;
@@ -85,7 +92,7 @@ export class App implements OnDestroy {
   async createConversation(): Promise<void> {
     this.setupError.set(null);
     try {
-      const response = await fetch(`${this.backendBaseUrl}/rooms`, {
+      const response = await fetch('/rooms', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -115,7 +122,7 @@ export class App implements OnDestroy {
 
     this.setupError.set(null);
     try {
-      const response = await fetch(`${this.backendBaseUrl}/rooms/${encodeURIComponent(roomId)}/join`, {
+      const response = await fetch(`/rooms/${encodeURIComponent(roomId)}/join`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -192,11 +199,7 @@ export class App implements OnDestroy {
     this.disconnectConversationSocket();
     this.setupError.set(null);
 
-    const wsUrl = new URL(this.backendBaseUrl);
-    const protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
-    const socket = new WebSocket(
-      `${protocol}//${wsUrl.host}/conversation/ws?room=${encodeURIComponent(roomId)}&participant=${encodeURIComponent(participantId)}`,
-    );
+    const socket = new WebSocket(conversationSocketUrl(window.location.origin, roomId, participantId));
     this.roomSocket = socket;
 
     socket.onmessage = (event) => {
