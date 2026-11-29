@@ -3,6 +3,7 @@
 This repository implements a **2-user voice translation prototype** with:
 
 - Room creation/join via shareable link
+- Short 3-digit room codes for easy sharing
 - Language selection (`dutch`, `turkish`) before joining
 - Browser microphone capture and chunk streaming to backend
 - One OpenAI **HTTP** translation request per utterance (on **Stop voice**)

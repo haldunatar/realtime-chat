@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import {
   SUPPORTED_LANGUAGES,
   type SupportedLanguage,
@@ -40,11 +40,15 @@ export class RoomsService {
   private readonly rooms = new Map<string, RoomState>();
   private readonly listeners = new Map<string, Set<RoomUpdateListener>>();
   private readonly maxParticipants = 2;
+  private readonly minRoomCode = 100;
+  private readonly maxRoomCodeExclusive = 1000;
+  private readonly maxRoomCount =
+    this.maxRoomCodeExclusive - this.minRoomCode;
   private readonly uiOrigin = process.env.UI_ORIGIN ?? 'http://localhost:4200';
 
   createRoom(languageInput: string): RoomJoinResult {
     const language = this.validateLanguage(languageInput);
-    const roomId = randomUUID().replace(/-/g, '').slice(0, 8);
+    const roomId = this.generateRoomId();
     const participantId = randomUUID().replace(/-/g, '').slice(0, 12);
     const room: RoomState = {
       roomId,
@@ -149,6 +153,23 @@ export class RoomsService {
     }
 
     return normalized;
+  }
+
+  private generateRoomId(): string {
+    if (this.rooms.size >= this.maxRoomCount) {
+      throw new ConflictException('No room codes available. Please try again.');
+    }
+
+    for (let attempt = 0; attempt < this.maxRoomCount; attempt += 1) {
+      const candidate = String(
+        randomInt(this.minRoomCode, this.maxRoomCodeExclusive),
+      );
+      if (!this.rooms.has(candidate)) {
+        return candidate;
+      }
+    }
+
+    throw new ConflictException('No room codes available. Please try again.');
   }
 
   private notifyRoomUpdated(roomId: string): void {
