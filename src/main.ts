@@ -31,9 +31,7 @@ async function bootstrap() {
   app.enableCors({
     origin: process.env.UI_ORIGIN ?? 'http://localhost:4200',
   });
-  if (process.env.SERVE_UI === 'true') {
-    app.useStaticAssets(join(process.cwd(), 'ui', 'dist', 'ui', 'browser'));
-  }
+  app.useStaticAssets(join(__dirname, 'public'));
 
   const port = Number(process.env.PORT ?? 3000);
   await app.listen(port);

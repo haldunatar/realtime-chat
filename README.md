@@ -90,7 +90,6 @@ Optional:
 - `OPENAI_TRANSLATION_MODEL` (default: `gpt-audio-1.5`, fallback `gpt-4o-audio-preview`)
 - `OPENAI_TRANSLATION_VOICE` (default: `alloy`)
 - `UI_ORIGIN` (default: `http://localhost:4200`)
-- `SERVE_UI` (set to `true` to serve built Angular UI from backend)
 - `PORT` (default: `3000`)
 
 ---
@@ -108,13 +107,22 @@ Backend:
 npm run start:dev
 ```
 
-Frontend:
+The API serves the UI files in `src/public` at `http://localhost:3000`. Nest copies
+these files to `dist/public` when the API is built, so no separate static-serving
+package or Angular build step is needed when the UI is already in `src/public`.
+
+Build and start the API:
+```bash
+npm run build
+npm run start:prod
+```
+
+For frontend development with live reload, run the Angular dev server separately:
 ```bash
 npm --prefix ui start
 ```
 
-Open:
-- UI: `http://localhost:4200`
+Open `http://localhost:4200` while developing the UI.
 
 ---
 
