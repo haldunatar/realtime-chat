@@ -89,7 +89,8 @@ Required:
 Optional:
 - `OPENAI_TRANSLATION_MODEL` (default: `gpt-audio-1.5`, fallback `gpt-4o-audio-preview`)
 - `OPENAI_TRANSLATION_VOICE` (default: `alloy`)
-- `UI_ORIGIN` (default: `http://localhost:4200`)
+- `UI_ORIGIN` (CORS origin, default: `http://localhost:4200`)
+- `PUBLIC_UI_ORIGIN` (room-share link origin, default: `https://realtime-chat-2erc.onrender.com`)
 - `PORT` (default: `3000`)
 
 ---

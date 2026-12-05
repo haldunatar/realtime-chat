@@ -44,7 +44,8 @@ export class RoomsService {
   private readonly maxRoomCodeExclusive = 1000;
   private readonly maxRoomCount =
     this.maxRoomCodeExclusive - this.minRoomCode;
-  private readonly uiOrigin = process.env.UI_ORIGIN ?? 'http://localhost:4200';
+  private readonly publicUiOrigin =
+    process.env.PUBLIC_UI_ORIGIN ?? 'https://realtime-chat-2erc.onrender.com';
 
   createRoom(languageInput: string): RoomJoinResult {
     const language = this.validateLanguage(languageInput);
@@ -143,7 +144,7 @@ export class RoomsService {
   }
 
   private buildShareUrl(roomId: string): string {
-    return `${this.uiOrigin}?room=${encodeURIComponent(roomId)}`;
+    return `${this.publicUiOrigin}?room=${encodeURIComponent(roomId)}`;
   }
 
   private validateLanguage(languageInput: string): SupportedLanguage {
