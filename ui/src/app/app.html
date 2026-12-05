@@ -51,8 +51,12 @@
       </div>
 
       <div class="actions">
-        <button type="button" [disabled]="!canStart()" (click)="startSpeaking()">Speak</button>
-        <button type="button" [disabled]="!canStop()" (click)="stopSpeaking()">Stop speaking</button>
+        <button class="voice-action" type="button" [disabled]="!canStart()" (click)="startSpeaking()">
+          {{ setupLanguage() === 'turkish' ? 'Konus' : 'Speak' }}
+        </button>
+        <button class="voice-action" type="button" [disabled]="!canStop()" (click)="stopSpeaking()">
+          {{ setupLanguage() === 'turkish' ? 'Gonder' : 'Stop speaking' }}
+        </button>
       </div>
     }
 
