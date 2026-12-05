@@ -17,7 +17,7 @@ describe('RoomsService', () => {
     const result = new RoomsService().createRoom('dutch');
 
     expect(result.shareUrl).toBe(
-      `https://realtime-chat-2erc.onrender.com/?room=${result.roomId}`,
+      `https://realtime-chat-2erc.onrender.com?room=${result.roomId}`,
     );
   });
 
