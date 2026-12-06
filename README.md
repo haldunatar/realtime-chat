@@ -108,9 +108,9 @@ Backend:
 npm run start:dev
 ```
 
-The API serves the UI files in `src/public` at `http://localhost:3000`. The root
-build compiles Angular into `src/public`, then Nest copies those files to
-`dist/public`.
+The API serves static UI files from `src/public/browser` at
+`http://localhost:3000`. Copy the built UI browser files there; the API build
+does not build the Angular UI.
 
 Build and start the API:
 ```bash
