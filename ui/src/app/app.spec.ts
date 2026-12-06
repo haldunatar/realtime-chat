@@ -4,9 +4,67 @@ import { App, conversationSocketUrl } from './app';
 
 describe('App', () => {
   beforeEach(async () => {
+    window.localStorage.clear();
     await TestBed.configureTestingModule({
       imports: [App],
     }).compileComponents();
+  });
+
+  it('restores a saved room and reconnects its websocket after a reload', async () => {
+    const originalUrl = window.location.href;
+    window.history.replaceState({}, '', '/?room=room1');
+    window.localStorage.setItem(
+      'realtime-chat.room-session',
+      JSON.stringify({
+        roomId: 'room1',
+        participantId: 'user1',
+        language: 'turkish',
+        shareUrl: 'https://example.com/?room=room1',
+      }),
+    );
+    const sockets: string[] = [];
+    const instances: Array<{ onclose: (() => void) | null }> = [];
+    class MockWebSocket {
+      static readonly CONNECTING = 0;
+      static readonly OPEN = 1;
+      static readonly CLOSING = 2;
+      static readonly CLOSED = 3;
+      readonly readyState = MockWebSocket.OPEN;
+      onopen: (() => void) | null = null;
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+
+      constructor(url: string) {
+        sockets.push(url);
+        instances.push(this);
+      }
+
+      send(): void {}
+      close(): void {}
+    }
+    vi.stubGlobal('WebSocket', MockWebSocket);
+
+    const fixture = TestBed.createComponent(App);
+    try {
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.querySelector('.actions')).toBeTruthy();
+      expect(sockets).toEqual([
+        `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/conversation/ws?room=room1&participant=user1`,
+      ]);
+
+      vi.useFakeTimers();
+      instances[0].onclose?.();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(sockets).toHaveLength(2);
+    } finally {
+      fixture.destroy();
+      window.history.replaceState({}, '', originalUrl);
+      window.localStorage.clear();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 
   it('should create the app', () => {
@@ -48,6 +106,7 @@ describe('App', () => {
 
     const fixture = TestBed.createComponent(App);
     try {
+      fixture.detectChanges();
       const languageSelect = fixture.nativeElement.querySelector(
         '#language',
       ) as HTMLSelectElement;

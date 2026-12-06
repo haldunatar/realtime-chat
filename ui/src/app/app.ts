@@ -1,6 +1,7 @@
-import { Component, OnDestroy, computed, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, computed, signal } from '@angular/core';
 
 type SupportedLanguage = 'dutch' | 'turkish';
+const ROOM_SESSION_STORAGE_KEY = 'realtime-chat.room-session';
 
 interface RoomParticipant {
   participantId: string;
@@ -14,6 +15,13 @@ interface RoomJoinResponse {
   capacity: number;
   availableLanguages: readonly SupportedLanguage[];
   shareUrl: string;
+}
+
+interface PersistedRoomSession {
+  roomId: string;
+  participantId: string;
+  language: SupportedLanguage;
+  shareUrl: string | null;
 }
 
 interface RoomViewResponse {
@@ -62,12 +70,24 @@ export function conversationSocketUrl(origin: string, roomId: string, participan
   templateUrl: './app.html',
   styleUrl: './app.scss',
 })
-export class App implements OnDestroy {
+export class App implements OnInit, OnDestroy {
+  private storageReadError: string | null = null;
+  private readonly restoredSession = this.getPersistedRoomSession();
   protected readonly supportedLanguages: readonly SupportedLanguage[] = ['dutch', 'turkish'];
-  protected readonly setupLanguage = signal<SupportedLanguage>('dutch');
+  protected readonly setupLanguage = signal<SupportedLanguage>(
+    this.restoredSession?.language ?? 'dutch',
+  );
   protected readonly roomId = signal<string | null>(this.getRoomIdFromUrl());
-  protected readonly participantId = signal<string | null>(null);
-  protected readonly shareUrl = signal<string | null>(null);
+  protected readonly participantId = signal<string | null>(
+    this.restoredSession?.roomId === this.roomId()
+      ? this.restoredSession.participantId
+      : null,
+  );
+  protected readonly shareUrl = signal<string | null>(
+    this.restoredSession?.roomId === this.roomId()
+      ? this.restoredSession.shareUrl
+      : null,
+  );
   protected readonly roomParticipants = signal<RoomParticipant[]>([]);
   protected readonly roomCapacity = signal<number>(2);
   protected readonly setupError = signal<string | null>(null);
@@ -90,6 +110,22 @@ export class App implements OnDestroy {
   private processorNode: ScriptProcessorNode | null = null;
   private silentGainNode: GainNode | null = null;
   private playbackCursor = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempts = 0;
+
+  ngOnInit(): void {
+    window.addEventListener('online', this.handleConnectionAvailable);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    if (this.storageReadError) {
+      this.realtimeErrorMessage.set(this.storageReadError);
+    }
+
+    const roomId = this.roomId();
+    const participantId = this.participantId();
+    if (roomId && participantId) {
+      this.connectConversationSocket(roomId, participantId);
+    }
+  }
 
   async createConversation(): Promise<void> {
     this.setupError.set(null);
@@ -108,6 +144,7 @@ export class App implements OnDestroy {
       this.shareUrl.set(data.shareUrl);
       this.roomParticipants.set(data.participants);
       this.roomCapacity.set(data.capacity);
+      this.persistRoomSession(data, data.shareUrl);
       this.updateUrlWithRoom(data.roomId);
       this.connectConversationSocket(data.roomId, data.participantId);
     } catch (error) {
@@ -137,6 +174,7 @@ export class App implements OnDestroy {
       this.roomParticipants.set(data.participants);
       this.roomCapacity.set(data.capacity);
       this.shareUrl.set(null);
+      this.persistRoomSession(data, null);
       this.connectConversationSocket(data.roomId, data.participantId);
     } catch (error) {
       this.setupError.set(error instanceof Error ? error.message : 'Unable to join room');
@@ -178,6 +216,8 @@ export class App implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    window.removeEventListener('online', this.handleConnectionAvailable);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.stopConversation();
     this.disconnectConversationSocket();
     this.closeAudioContext();
@@ -205,12 +245,31 @@ export class App implements OnDestroy {
     return Boolean(this.roomId() && this.participantId());
   }
 
+  private readonly handleConnectionAvailable = (): void => {
+    this.reconnectIfNeeded();
+  };
+
+  private readonly handleVisibilityChange = (): void => {
+    if (document.visibilityState === 'visible') {
+      this.reconnectIfNeeded();
+    }
+  };
+
   private connectConversationSocket(roomId: string, participantId: string): void {
     this.disconnectConversationSocket();
     this.setupError.set(null);
 
     const socket = new WebSocket(conversationSocketUrl(window.location.origin, roomId, participantId));
     this.roomSocket = socket;
+
+    socket.onopen = () => {
+      if (this.roomSocket !== socket) {
+        return;
+      }
+
+      this.reconnectAttempts = 0;
+      this.realtimeErrorMessage.set(null);
+    };
 
     socket.onmessage = (event) => {
       try {
@@ -221,7 +280,15 @@ export class App implements OnDestroy {
           | ErrorSocketEvent;
 
         if (parsed.type === 'error') {
-          this.setupError.set(parsed.message);
+          if (parsed.message === 'Invalid room or participant') {
+            this.clearPersistedRoomSession();
+            this.participantId.set(null);
+            this.shareUrl.set(null);
+            this.setupError.set('This room is no longer available. Create or join another room.');
+            return;
+          }
+
+          this.realtimeErrorMessage.set(parsed.message);
           return;
         }
 
@@ -240,23 +307,138 @@ export class App implements OnDestroy {
     };
 
     socket.onerror = () => {
-      this.setupError.set('Conversation websocket connection failed');
+      this.realtimeErrorMessage.set('Connection interrupted. Reconnecting...');
     };
 
     socket.onclose = () => {
       if (this.roomSocket === socket) {
         this.roomSocket = null;
+        this.stopMicrophoneStreaming();
+        if (this.status() !== 'error') {
+          this.status.set('idle');
+        }
+        this.realtimeErrorMessage.set('Connection interrupted. Reconnecting...');
+        this.scheduleReconnect(roomId, participantId);
       }
     };
   }
 
   private disconnectConversationSocket(): void {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+
     if (!this.roomSocket) {
       return;
     }
 
     this.roomSocket.close();
     this.roomSocket = null;
+  }
+
+  private scheduleReconnect(roomId: string, participantId: string): void {
+    if (this.reconnectTimer || !this.isInRoom()) {
+      return;
+    }
+
+    const delay = Math.min(1000 * 2 ** this.reconnectAttempts, 30000);
+    this.reconnectAttempts += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connectConversationSocket(roomId, participantId);
+    }, delay);
+  }
+
+  private reconnectIfNeeded(): void {
+    const roomId = this.roomId();
+    const participantId = this.participantId();
+    const socket = this.roomSocket;
+    if (!roomId || !participantId) {
+      return;
+    }
+
+    if (!socket) {
+      this.connectConversationSocket(roomId, participantId);
+      return;
+    }
+
+    if (
+      socket.readyState === WebSocket.CLOSING ||
+      socket.readyState === WebSocket.CLOSED
+    ) {
+      this.roomSocket = null;
+      socket.close();
+      this.connectConversationSocket(roomId, participantId);
+    }
+  }
+
+  private getPersistedRoomSession(): PersistedRoomSession | null {
+    let saved: string | null;
+    try {
+      saved = window.localStorage.getItem(ROOM_SESSION_STORAGE_KEY);
+    } catch {
+      this.storageReadError = 'Unable to read the saved room session from this browser.';
+      return null;
+    }
+
+    if (!saved) {
+      return null;
+    }
+
+    let session: Partial<PersistedRoomSession> | null;
+    try {
+      session = JSON.parse(saved) as Partial<PersistedRoomSession>;
+    } catch {
+      try {
+        window.localStorage.removeItem(ROOM_SESSION_STORAGE_KEY);
+      } catch {
+        this.storageReadError = 'Unable to clear the invalid saved room session.';
+      }
+      return null;
+    }
+
+    if (
+      session &&
+      typeof session.roomId === 'string' &&
+      session.roomId === this.getRoomIdFromUrl() &&
+      typeof session.participantId === 'string' &&
+      (session.language === 'dutch' || session.language === 'turkish') &&
+      (typeof session.shareUrl === 'string' || session.shareUrl === null)
+    ) {
+      return session as PersistedRoomSession;
+    }
+
+    return null;
+  }
+
+  private persistRoomSession(data: RoomJoinResponse, shareUrl: string | null): void {
+    try {
+      window.localStorage.setItem(
+        ROOM_SESSION_STORAGE_KEY,
+        JSON.stringify({
+          roomId: data.roomId,
+          participantId: data.participantId,
+          language:
+            data.participants.find(
+              (participant) => participant.participantId === data.participantId,
+            )?.language ?? this.setupLanguage(),
+          shareUrl,
+        } satisfies PersistedRoomSession),
+      );
+    } catch {
+      this.realtimeErrorMessage.set(
+        'Room joined, but this browser could not save the session for refresh recovery.',
+      );
+    }
+  }
+
+  private clearPersistedRoomSession(): void {
+    try {
+      window.localStorage.removeItem(ROOM_SESSION_STORAGE_KEY);
+    } catch {
+      this.realtimeErrorMessage.set('Unable to clear the saved room session from this browser.');
+    }
   }
 
   private async startMicrophoneStreaming(): Promise<void> {

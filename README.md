@@ -108,9 +108,9 @@ Backend:
 npm run start:dev
 ```
 
-The API serves the UI files in `src/public` at `http://localhost:3000`. Nest copies
-these files to `dist/public` when the API is built, so no separate static-serving
-package or Angular build step is needed when the UI is already in `src/public`.
+The API serves the UI files in `src/public` at `http://localhost:3000`. The root
+build compiles Angular into `src/public`, then Nest copies those files to
+`dist/public`.
 
 Build and start the API:
 ```bash
@@ -129,7 +129,9 @@ Open `http://localhost:4200` while developing the UI.
 
 ## Current Limitations
 
-1. In-memory room storage only (no persistence).
+1. In-memory room storage only; sessions cannot be restored after the API process restarts.
 2. No auth/authorization.
-3. No reconnect/resume state recovery for dropped sockets.
-4. Conversation orchestration currently lives in `src/main.ts`.
+3. Conversation orchestration currently lives in `src/main.ts`.
+
+The browser saves the current room identity and reconnects its websocket after a
+page refresh or temporary network interruption while the API process remains active.

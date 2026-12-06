@@ -31,7 +31,7 @@ async function bootstrap() {
   app.enableCors({
     origin: process.env.UI_ORIGIN ?? 'http://localhost:4200',
   });
-  app.useStaticAssets(join(__dirname, 'public'));
+  app.useStaticAssets(join(__dirname, 'public', 'browser'));
 
   const port = Number(process.env.PORT ?? 3000);
   await app.listen(port);
@@ -43,6 +43,24 @@ async function bootstrap() {
     server: app.getHttpServer(),
     path: '/conversation/ws',
   });
+  const heartbeatState = new WeakMap<WebSocket, boolean>();
+  const heartbeatInterval = setInterval(() => {
+    wss.clients.forEach((socket) => {
+      if (socket.readyState !== WebSocket.OPEN) {
+        return;
+      }
+
+      if (heartbeatState.get(socket) === false) {
+        socket.terminate();
+        return;
+      }
+
+      heartbeatState.set(socket, false);
+      socket.ping();
+    });
+  }, 30_000);
+  heartbeatInterval.unref();
+  wss.on('close', () => clearInterval(heartbeatInterval));
 
   const roomSockets = new Map<string, Map<string, WebSocket>>();
   const roomAudioBuffers = new Map<
@@ -238,6 +256,9 @@ async function bootstrap() {
   };
 
   wss.on('connection', (socket, request) => {
+    heartbeatState.set(socket, true);
+    socket.on('pong', () => heartbeatState.set(socket, true));
+
     const requestUrl = new URL(request.url ?? '', `http://localhost:${port}`);
     const roomId = requestUrl.searchParams.get('room')?.trim() ?? '';
     const participantId =
@@ -260,8 +281,10 @@ async function bootstrap() {
 
     const byParticipant =
       roomSockets.get(roomId) ?? new Map<string, WebSocket>();
+    const previousSocket = byParticipant.get(participantId);
     byParticipant.set(participantId, socket);
     roomSockets.set(roomId, byParticipant);
+    previousSocket?.close();
 
     const unsubscribe = roomsService.subscribeRoom(roomId, (room) => {
       socket.send(JSON.stringify({ type: 'room.updated', room }));
@@ -325,13 +348,13 @@ async function bootstrap() {
 
     socket.on('close', () => {
       unsubscribe();
-      clearParticipantAudioBuffer(roomId, participantId);
 
       const participants = roomSockets.get(roomId);
-      if (!participants) {
+      if (!participants || participants.get(participantId) !== socket) {
         return;
       }
 
+      clearParticipantAudioBuffer(roomId, participantId);
       participants.delete(participantId);
       if (participants.size === 0) {
         roomSockets.delete(roomId);
