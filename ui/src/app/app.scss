@@ -15,6 +15,14 @@
   box-shadow: 0 10px 25px rgba(10, 30, 70, 0.08);
 }
 
+.join-card {
+  width: min(520px, 100%);
+  min-height: 55vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 h1 {
   margin: 0;
   font-size: 1.75rem;
@@ -95,9 +103,16 @@ input {
 
 .voice-action {
   flex: 1;
-  min-height: 4.5rem;
+  min-height: 6rem;
   padding: 1rem 1.5rem;
-  font-size: 1.5rem;
+  font-size: 1.75rem;
+}
+
+.join-action {
+  width: 100%;
+  min-height: 7rem;
+  padding: 1.25rem;
+  font-size: clamp(1.75rem, 6vw, 2.5rem);
 }
 
 button {

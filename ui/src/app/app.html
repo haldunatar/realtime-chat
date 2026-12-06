@@ -1,54 +1,57 @@
 <main class="page">
-  <section class="card">
-    <h1>Two-User Voice Room</h1>
-    <p class="subtitle">Choose language first, then create or join a conversation room.</p>
-
-    <div class="form-row">
-      <label for="language">Preferred language</label>
-      <select
-        id="language"
-        [value]="setupLanguage()"
-        [disabled]="isInRoom()"
-        (change)="languageChanged($any($event.target).value)"
-      >
-        @for (language of supportedLanguages; track language) {
-          <option [value]="language">{{ language }}</option>
-        }
-      </select>
-    </div>
+  <section class="card" [class.join-card]="isJoinFlow()">
+    @if (!isJoinFlow()) {
+      <h1>Two-User Voice Room</h1>
+      <p class="subtitle">Choose language first, then create or join a conversation room.</p>
+    }
 
     @if (!roomId()) {
+      <div class="form-row">
+        <label for="language">Preferred language</label>
+        <select
+          id="language"
+          [value]="setupLanguage()"
+          (change)="languageChanged($any($event.target).value)"
+        >
+          @for (language of supportedLanguages; track language) {
+            <option [value]="language">{{ language }}</option>
+          }
+        </select>
+      </div>
       <button type="button" (click)="createConversation()">Create conversation</button>
     } @else if (isJoinFlow()) {
-      <div class="room-box">
-        <p class="room-label">Room ID: <strong>{{ roomId() }}</strong></p>
-        <button type="button" (click)="joinConversation()">Join conversation</button>
-      </div>
+      <button class="join-action" type="button" (click)="joinConversation('turkish')">
+        Konusmaya katil
+      </button>
     } @else {
-      <div class="room-box">
-        <p class="room-label">Room ID: <strong>{{ roomId() }}</strong></p>
-        <p class="room-label">Participants: {{ connectedCount() }}/{{ roomCapacity() }}</p>
+      @if (isCreator()) {
+        <div class="room-box">
+          <p class="room-label">Room ID: <strong>{{ roomId() }}</strong></p>
+          <p class="room-label">Participants: {{ connectedCount() }}/{{ roomCapacity() }}</p>
 
-        <ul class="participants">
-          @for (participant of roomParticipants(); track participant.participantId; let i = $index) {
-            <li>{{ getParticipantLabel(participant, i) }}</li>
-          }
-        </ul>
-      </div>
-
-      @if (isCreator() && shareUrl(); as link) {
-        <div class="share-box">
-          <p class="share-title">Share this link with User B:</p>
-          <input type="text" class="share-link" [value]="link" readonly />
+          <ul class="participants">
+            @for (participant of roomParticipants(); track participant.participantId; let i = $index) {
+              <li>{{ getParticipantLabel(participant, i) }}</li>
+            }
+          </ul>
         </div>
+
+        @if (shareUrl(); as link) {
+          <div class="share-box">
+            <p class="share-title">Share this link with User B:</p>
+            <input type="text" class="share-link" [value]="link" readonly />
+          </div>
+        }
       }
 
-      <div class="status-row">
-        <span class="label">Voice status:</span>
-        <span class="status-badge" [class.status-error]="status() === 'error'">
-          {{ status() }}
-        </span>
-      </div>
+      @if (isCreator()) {
+        <div class="status-row">
+          <span class="label">Voice status:</span>
+          <span class="status-badge" [class.status-error]="status() === 'error'">
+            {{ status() }}
+          </span>
+        </div>
+      }
 
       <div class="actions">
         <button class="voice-action" type="button" [disabled]="!canStart()" (click)="startSpeaking()">

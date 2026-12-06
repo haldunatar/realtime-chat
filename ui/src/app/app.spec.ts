@@ -80,6 +80,70 @@ describe('App', () => {
     expect(compiled.querySelector('h1')?.textContent).toContain('Two-User Voice Room');
   });
 
+  it('shows a single Turkish join action for a room link and then voice controls', async () => {
+    const originalUrl = window.location.href;
+    window.history.replaceState({}, '', '/?room=room1');
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => JSON.stringify({
+        roomId: 'room1',
+        participantId: 'user2',
+        participants: [
+          { participantId: 'user1', language: 'dutch' },
+          { participantId: 'user2', language: 'turkish' },
+        ],
+        capacity: 2,
+        availableLanguages: ['dutch', 'turkish'],
+        shareUrl: 'https://example.com/?room=room1',
+      }),
+    });
+    class MockWebSocket {
+      static readonly OPEN = 1;
+      readonly readyState = MockWebSocket.OPEN;
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+
+      send(): void {}
+      close(): void {}
+    }
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('WebSocket', MockWebSocket);
+
+    const fixture = TestBed.createComponent(App);
+    try {
+      fixture.detectChanges();
+
+      const joinButton = fixture.nativeElement.querySelector(
+        '.join-action',
+      ) as HTMLButtonElement;
+      expect(joinButton.textContent?.trim()).toBe('Konusmaya katil');
+      expect(fixture.nativeElement.querySelector('#language')).toBeNull();
+      expect(fixture.nativeElement.querySelector('h1')).toBeNull();
+      expect(fixture.nativeElement.querySelectorAll('button')).toHaveLength(1);
+
+      await fixture.componentInstance.joinConversation('turkish');
+      fixture.detectChanges();
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/rooms/room1/join',
+        expect.objectContaining({
+          body: JSON.stringify({ language: 'turkish' }),
+        }),
+      );
+      expect(
+        Array.from(
+          fixture.nativeElement.querySelectorAll('.voice-action'),
+          (button: HTMLButtonElement) => button.textContent?.trim(),
+        ),
+      ).toEqual(['Konus', 'Gonder']);
+    } finally {
+      fixture.destroy();
+      window.history.replaceState({}, '', originalUrl);
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('shows Turkish voice action labels when Turkish is selected', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,

@@ -152,20 +152,21 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
-  async joinConversation(): Promise<void> {
+  async joinConversation(language: SupportedLanguage = this.setupLanguage()): Promise<void> {
     const roomId = this.roomId();
     if (!roomId) {
       this.setupError.set('Missing room id');
       return;
     }
 
+    this.setupLanguage.set(language);
     this.setupError.set(null);
     try {
       const response = await fetch(`/rooms/${encodeURIComponent(roomId)}/join`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          language: this.setupLanguage(),
+          language,
         }),
       });
       const data = await this.parseApiResponse<RoomJoinResponse>(response);
