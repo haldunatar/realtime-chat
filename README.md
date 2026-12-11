@@ -103,27 +103,39 @@ npm install
 npm --prefix ui install
 ```
 
-Backend:
+### Local development
+
+Run the API and UI in separate terminals. The UI development server proxies
+room/realtime HTTP and conversation WebSocket requests to the local API, and
+the local API creates share links pointing to `http://localhost:4200`.
+
+Terminal 1 — API:
 ```bash
-npm run start:dev
+npm run start:dev:local
 ```
 
-The API serves static UI files from `src/public/browser` at
-`http://localhost:3000`. Copy the built UI browser files there; the API build
-does not build the Angular UI.
-
-Build and start the API:
-```bash
-npm run build
-npm run start:prod
-```
-
-For frontend development with live reload, run the Angular dev server separately:
+Terminal 2 — UI:
 ```bash
 npm --prefix ui start
 ```
 
-Open `http://localhost:4200` while developing the UI.
+Open `http://localhost:4200` in two browser windows to test both participants.
+Set `OPENAI_API_KEY` in the API terminal environment before starting the API;
+translation requests go from the local API to OpenAI, so translation still
+requires internet access and a valid key. The room state and both app servers
+run locally.
+
+For a production-style run that serves the built UI from the API:
+```bash
+ npm --prefix ui run build
+ mkdir -p src/public/browser
+ cp -R ui/dist/ui/browser/. src/public/browser/
+ npm run build
+ npm run start:prod
+```
+
+Set `PUBLIC_UI_ORIGIN` to the deployed UI URL when running the API in
+production; the local development command overrides it to point at localhost.
 
 ---
 

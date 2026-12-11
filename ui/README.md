@@ -11,8 +11,9 @@ ng serve
 ```
 
 Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
-Room HTTP and conversation WebSocket requests are proxied to the backend on
-`http://localhost:3000`. For phone testing through a single ngrok tunnel, see
+Room/realtime HTTP and conversation WebSocket requests are proxied to the local
+backend at `http://localhost:3000`. Start the API with `npm run start:dev:local`
+from the repository root. For phone testing through a single ngrok tunnel, see
 the [root README](../README.md#test-with-a-phone-through-ngrok).
 
 ## Code scaffolding
