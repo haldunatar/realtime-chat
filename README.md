@@ -123,7 +123,12 @@ Open `http://localhost:4200` in two browser windows to test both participants.
 Set `OPENAI_API_KEY` in the API terminal environment before starting the API;
 translation requests go from the local API to OpenAI, so translation still
 requires internet access and a valid key. The room state and both app servers
-run locally.
+run locally. Local debug mode also transcribes each utterance for comparison
+and logs the recognized source speech, translated transcript, language pair,
+audio duration, and output size in the API terminal. This uses an extra OpenAI
+transcription request per utterance. Logs contain spoken text, so treat them as
+sensitive; raw audio and API credentials are not logged. Run `npm run
+start:dev` instead if you do not want source-transcription debug logging.
 
 For a production-style run that serves the built UI from the API:
 ```bash

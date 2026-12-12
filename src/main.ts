@@ -1,5 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
+import { Logger } from '@nestjs/common';
 import { join } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 import { AppModule } from './app.module';
@@ -25,6 +26,7 @@ interface ParticipantAudioBuffer {
 }
 
 const MAX_BUFFER_BYTES = 3_000_000;
+const logger = new Logger('Conversation');
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -226,9 +228,24 @@ async function bootstrap() {
 
     const audioToTranslate = Buffer.concat(participantBuffer.chunks);
     clearParticipantAudioBuffer(roomId, participantId);
+    logger.log(
+      JSON.stringify({
+        event: 'translation.input',
+        roomId,
+        participantId,
+        sourceLanguage: participants.source.language,
+        targetLanguage: participants.target.language,
+        audioBytes: audioToTranslate.length,
+        audioDurationSeconds: Number(
+          (audioToTranslate.length / (24_000 * 2)).toFixed(2),
+        ),
+      }),
+    );
 
     try {
       const translatedResult = await translationService.translateSpeech({
+        roomId,
+        participantId,
         sourceLanguage: participants.source.language,
         targetLanguage: participants.target.language,
         pcm16AudioBuffer: audioToTranslate,
@@ -248,6 +265,16 @@ async function bootstrap() {
         error instanceof Error
           ? error.message
           : 'Failed to translate buffered audio';
+      logger.error(
+        JSON.stringify({
+          event: 'translation.failed',
+          roomId,
+          participantId,
+          sourceLanguage: participants.source.language,
+          targetLanguage: participants.target.language,
+          error: message,
+        }),
+      );
       sendToParticipant(roomId, participantId, {
         type: 'error',
         message,
